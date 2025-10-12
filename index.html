@@ -1,36 +1,96 @@
-index.html
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <title>Five-by-Five</title>
-    <style>
-        /* CSS styles for layout and appearance (style.css) */
-        body {
-            font-family: sans-serif;
-        }
-        table {
-            border-collapse: collapse;
-            margin: 20px auto;
-        }
-        td {
-            width: 30px;
-            height: 30px;
-            border: 1px solid black;
-            text-align: center;
-            font-size: 20px;
-        }
-    </style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Two-Player Word Game</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
 </head>
-<body>
-    <h1>Five-by-Five</h1>
-    <div id="current-player"></div>
-    <table id="game-grid"></table>
-    <h2>The Board</h2>
-    <table id="letter-board"></table>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center justify-center p-4">
 
-    <script>
-        // JavaScript code for game logic and interactions (script.js)
-        // ... (We'll add the JavaScript code here later) ...
-    </script>
+    <!-- Firebase SDK Imports -->
+    <script src="dictionary.js"></script>
+    <script type="module" src="firebase-config.js"></script>
+    <script type="module" src="script.js"></script>
+
+    <!-- Modal for Messages -->
+    <div id="modal" class="modal">
+        <div class="modal-content">
+            <p id="modal-message" class="text-center font-bold text-lg mb-4"></p>
+            <div class="flex justify-center">
+                <button id="modal-close-btn" class="bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-2 px-6 rounded-full shadow-lg transition-colors">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main App Container -->
+    <div id="app-container" class="flex flex-col items-center justify-center space-y-8 w-full max-w-5xl mx-auto">
+
+        <h1 class="text-4xl font-bold text-gray-800">Word Grid Game</h1>
+        <p id="game-id-display" class="text-sm text-gray-500 mt-4"></p>
+
+        <!-- Lobby Section -->
+        <div id="lobby-section" class="bg-white p-8 rounded-2xl shadow-xl w-full max-w-lg text-center space-y-6 hidden">
+            <h2 class="text-2xl font-semibold text-gray-700">Start a Game</h2>
+            <button id="create-game-btn" class="bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-8 rounded-full w-full shadow-lg transition-transform transform hover:scale-105">Play Against a Friend</button>
+            <button id="create-ai-game-btn" class="bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-8 rounded-full w-full shadow-lg transition-transform transform hover:scale-105">Play Against AI</button>
+            <div class="flex items-center space-x-2">
+                <div class="flex-grow h-px bg-gray-300"></div>
+                <span class="text-gray-500 text-sm">or</span>
+                <div class="flex-grow h-px bg-gray-300"></div>
+            </div>
+            <div class="space-y-4">
+                <input type="text" id="game-id-input" placeholder="Enter Game ID to Join" class="w-full p-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors">
+                <button id="join-game-btn" class="bg-gray-700 hover:bg-gray-800 text-white font-bold py-3 px-8 rounded-full w-full shadow-lg transition-transform transform hover:scale-105">Join a Friend's Game</button>
+            </div>
+        </div>
+
+        <!-- Game Section -->
+        <div id="game-section" class="w-full flex flex-col items-center space-y-8 hidden">
+
+            <div class="flex flex-col md:flex-row justify-around w-full space-y-8 md:space-y-0 md:space-x-8">
+                <!-- Your Grid -->
+                <div class="flex flex-col items-center flex-grow mx-2">
+                    <h2 class="text-xl font-semibold text-gray-700 mb-2">Your Grid</h2>
+                    <p id="your-letters-display" class="text-lg font-bold text-gray-600 h-6"></p>
+                    <div id="your-grid" class="grid-container w-full max-w-sm sm:max-w-none"></div>
+                </div>
+
+                <!-- Opponent's Grid -->
+                <div class="flex flex-col items-center flex-grow mx-2">
+                    <h2 class="text-xl font-semibold text-gray-700 mb-2">Opponent's Grid</h2>
+                    <p id="opponent-letters-display" class="text-lg font-bold text-gray-600 h-6"></p>
+                    <div id="opponent-grid" class="grid-container w-full max-w-sm sm:max-w-none"></div>
+                </div>
+            </div>
+
+            <div class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-lg text-center space-y-4">
+                <button id="debug-mode-btn" class="bg-gray-400 hover:bg-gray-500 text-white font-bold py-2 px-6 rounded-full shadow-lg transition-colors">Toggle Debug Mode</button>
+            </div>
+
+            <!-- Game Status and Controls -->
+            <div class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-lg text-center space-y-4">
+                <p id="turn-status" class="text-lg font-semibold text-gray-800">Turn: 1 of 12</p>
+                <p id="timer-display" class="text-lg font-semibold text-red-500"></p>
+                <p id="status-message" class="text-gray-600 text-md italic">Waiting for another player...</p>
+                <div class="flex flex-wrap justify-center gap-2" id="letter-selection-container">
+                    <!-- Letter buttons will be dynamically added here -->
+                </div>
+                <p id="placement-status" class="text-lg font-semibold text-gray-800"></p>
+            </div>
+
+            <div id="final-score" class="w-full hidden">
+            <!-- Final score details will be added here -->
+            </div>
+
+        </div>
+
+    </div>
+
 </body>
 </html>
