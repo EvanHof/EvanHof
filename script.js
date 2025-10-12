@@ -1,22 +1,11 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, updateDoc, onSnapshot, collection, query, addDoc, where, getDocs, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { firebaseConfig, appId } from './firebase-config.js';
 
 // Initialize Firebase??
 //const app = initializeApp(firebaseConfig);
 //const analytics = getAnalytics(app);
 
-const initialAuthToken = null; // We are not using a custom token, so we can set this to null
-
 // --- Global Variables ---
-let db;
-let auth;
-let userId;
-let gameId;
-let isPlayer1;
+let gameState = {};
 let selectedLetters = [];
-let gameDocRef;
 const AI_PLAYER_ID = 'AI_PLAYER';
 let timerInterval;
 const DICTIONARY = new Set(dictionary.map(word => word.toUpperCase()));
@@ -57,141 +46,67 @@ window.onclick = (event) => {
     }
 };
 
-// --- Firebase Initialization and Authentication ---
-const initializeFirebase = async () => {
-    try {
-        // setLogLevel('debug'); // Uncomment to see Firebase logs
-        const firebaseApp = initializeApp(firebaseConfig);
-        db = getFirestore(firebaseApp);
-        auth = getAuth(firebaseApp);
-
-        if (initialAuthToken) {
-            await signInWithCustomToken(auth, initialAuthToken);
-        } else {
-            await signInAnonymously(auth);
-        }
-
-        onAuthStateChanged(auth, (user) => {
-            if (user) {
-                userId = user.uid;
-                console.log("Authenticated as:", userId);
-                lobbySection.classList.remove('hidden');
-            } else {
-                console.log("Authentication failed. Signing in anonymously.");
-                signInAnonymously(auth);
-            }
-        });
-
-    } catch (error) {
-        console.error("Error initializing Firebase:", error);
-        showModal("Failed to connect to the server. Please try refreshing.");
-    }
-};
-
-// --- Game Lobby Functions ---
-document.getElementById('create-game-btn').onclick = async () => {
-    try {
-        const gamesCollection = collection(db, `artifacts/${appId}/public/data/games`);
-        const newGameDoc = await addDoc(gamesCollection, {
-            players: [userId],
-            status: 'waiting',
-            gameMode: 'human',
-            board: {
-                player1: Array(25).fill(null),
-                player2: Array(25).fill(null),
-            },
-            currentTurn: 0,
-            turnLetters: [null, null],
-            timerStartAt: null,
-            player1Id: userId,
-            player2Id: null,
-            wildLettersPlacedCount: 0,
-            debugMode: false,
-            createdAt: Date.now()
-        });
-        gameId = newGameDoc.id;
-        isPlayer1 = true;
-        gameIdDisplay.textContent = `Game ID: ${gameId}`;
-        showModal(`Game created! Share this ID with a friend: ${gameId}`);
-        console.log("Game created with ID:", gameId);
-        lobbySection.classList.add('hidden');
-        gameSection.classList.remove('hidden');
-        setupGameListener();
-    } catch (e) {
-        console.error("Error creating game:", e);
-        showModal("Error creating game. Please try again.");
-    }
-};
 
 // New function to create a game against an AI
-document.getElementById('create-ai-game-btn').onclick = async () => {
-    try {
-        const gamesCollection = collection(db, `artifacts/${appId}/public/data/games`);
-        const newGameDoc = await addDoc(gamesCollection, {
-            players: [userId, AI_PLAYER_ID],
-            status: 'in-progress',
-            gameMode: 'AI',
-            board: {
-                player1: Array(25).fill(null),
-                player2: Array(25).fill(null),
-            },
-            currentTurn: 0,
-            turnLetters: [null, null],
-            timerStartAt: null, // Set to null to start with player 1's turn
-            player1Id: userId,
-            player2Id: AI_PLAYER_ID,
-            wildLettersPlacedCount: 0,
-            debugMode: false,
-            createdAt: Date.now()
-        });
-        gameId = newGameDoc.id;
-        isPlayer1 = true;
-        gameIdDisplay.textContent = `Game Mode: AI vs Human`;
-        showModal(`Starting a game against the AI!`);
-        console.log("AI Game created with ID:", gameId);
-        lobbySection.classList.add('hidden');
-        gameSection.classList.remove('hidden');
-        setupGameListener();
-    } catch (e) {
-        console.error("Error creating AI game:", e);
-        showModal("Error creating AI game. Please try again.");
-    }
+document.getElementById('create-ai-game-btn').onclick = () => {
+    lobbySection.classList.add('hidden');
+    gameSection.classList.remove('hidden');
+    startLocalAiGame();
 };
 
+const startLocalAiGame = () => {
+    gameState = {
+        status: 'in-progress',
+        gameMode: 'AI',
+        board: {
+            player1: Array(25).fill(null),
+            player2: Array(25).fill(null),
+        },
+        currentTurn: 0,
+        turnLetters: [null, null],
+        timerStartAt: null,
+        wildLettersPlacedCount: 0,
+        debugMode: false,
+    };
+    updateGame();
+};
 
-document.getElementById('join-game-btn').onclick = async () => {
-    const inputId = document.getElementById('game-id-input').value.trim();
-    if (inputId) {
-        try {
-            gameDocRef = doc(db, `artifacts/${appId}/public/data/games/${inputId}`);
-            const gameDoc = await getDoc(gameDocRef);
-            if (gameDoc.exists()) {
-                const gameData = gameDoc.data();
-                if (gameData.gameMode === 'human' && gameData.players.length === 1 && gameData.status === 'waiting') {
-                    await updateDoc(gameDocRef, {
-                        players: [...gameData.players, userId],
-                        player2Id: userId,
-                        status: 'in-progress',
-                        timerStartAt: Date.now()
-                    });
-                    gameId = inputId;
-                    isPlayer1 = false;
-                    gameIdDisplay.textContent = `Game ID: ${gameId}`;
-                    lobbySection.classList.add('hidden');
-                    gameSection.classList.remove('hidden');
-                    setupGameListener();
-                } else {
-                    showModal("This game is full or already in progress.");
-                }
-            } else {
-                showModal("Game not found. Please check the ID.");
-            }
-        } catch (e) {
-            console.error("Error joining game:", e);
-            showModal("Error joining game. Please try again.");
-        }
-    } else {
-        showModal("Please enter a game ID.");
+const updateGame = () => {
+    if (gameState.status === 'completed') {
+        statusMessageEl.textContent = "Game over! Ready for scoring.";
+        renderGrids(gameState.board, true); // Render both grids
+        getAndDisplayScores(gameState);
+        return;
+    }
+
+    const lettersToPlace = Array.isArray(gameState.turnLetters) ? gameState.turnLetters : [null, null];
+    renderGrids(gameState.board, gameState.debugMode);
+    updateTurnStatus(gameState);
+    updateLetterSelectionUI(gameState);
+
+    const player1Letter = lettersToPlace[0];
+    const player2Letter = lettersToPlace[1];
+
+    // Update the visual display of selected letters
+    yourLettersDisplay.textContent = player1Letter || '';
+    opponentLettersDisplay.textContent = player2Letter || '';
+
+    const bothSelected = player1Letter !== null && player2Letter !== null;
+
+    // Start or update timer
+    clearTimer();
+    if (gameState.status === 'in-progress' && gameState.timerStartAt) {
+        startTimer(gameState.timerStartAt, gameState);
+    }
+
+     // Handle letter placement status and logic
+    if (gameState.currentTurn < 12 && bothSelected && Array.isArray(lettersToPlace) && lettersToPlace.every(letter => letter !== null)) {
+        placementStatusEl.textContent = `Letters to place: ${lettersToPlace.join(', ')}`;
+    } else if (gameState.currentTurn === 12 && bothSelected) {
+        placementStatusEl.textContent = `Wild Letter to place: ${lettersToPlace.join(', ')}`;
+    }
+     else {
+        placementStatusEl.textContent = '';
     }
 };
 
@@ -248,23 +163,18 @@ const getWordsFromBoard = (board) => {
 
 
 // --- AI Logic Functions ---
-const aiSelectLetter = async (data) => {
+const aiSelectLetter = () => {
     // A string of letters weighted by their frequency in English
     const letterFrequencies = "EEEEEEEEEAAAAAAAAAIIIIIIIIIOOOOOOOONNNNNNRRRRRRTTTTTTLLLLSSSSUUUUDDDDGGGBBCCMMPPFFHHVVWWYYKJXQZ";
     const randomLetter = letterFrequencies[Math.floor(Math.random() * letterFrequencies.length)];
 
-    const turnLetters = Array.isArray(data.turnLetters) ? [...data.turnLetters] : [null, null];
-    turnLetters[1] = randomLetter;
-
-    await updateDoc(gameDocRef, {
-        turnLetters: turnLetters,
-        timerStartAt: Date.now()
-    });
+    gameState.turnLetters[1] = randomLetter;
+    updateGame();
 };
 
-const aiPlaceLetters = async (gameData) => {
-    const aiBoard = gameData.board.player2;
-    const lettersToPlace = isPlayer1 ? [gameData.turnLetters[1], gameData.turnLetters[0]] : gameData.turnLetters;
+const aiPlaceLetters = () => {
+    const aiBoard = gameState.board.player2;
+    const lettersToPlace = [gameState.turnLetters[1], gameState.turnLetters[0]];
     const emptyIndices = aiBoard.map((val, idx) => val === null ? idx : null).filter(val => val !== null);
 
     if (emptyIndices.length < 2) {
@@ -316,16 +226,14 @@ const aiPlaceLetters = async (gameData) => {
         updatedBoard[emptyIndices[1]] = lettersToPlace[1];
     }
 
-    await updateDoc(gameDocRef, {
-        board: { ...gameData.board, player2: updatedBoard },
-        currentTurn: gameData.currentTurn + 1,
-        turnLetters: [null, null],
-        timerStartAt: Date.now()
-    });
+    gameState.board.player2 = updatedBoard;
+    gameState.currentTurn++;
+    gameState.turnLetters = [null, null];
+    updateGame();
 };
 
-const aiPlaceWildLetter = async (gameData) => {
-    const aiBoard = gameData.board.player2;
+const aiPlaceWildLetter = () => {
+    const aiBoard = gameState.board.player2;
     const emptyIndex = aiBoard.findIndex(val => val === null);
 
     if (emptyIndex === -1) {
@@ -352,101 +260,12 @@ const aiPlaceWildLetter = async (gameData) => {
     const updatedBoard = [...aiBoard];
     updatedBoard[emptyIndex] = bestLetter;
 
-    const wildLettersPlacedCount = gameData.wildLettersPlacedCount + 1;
-    await updateDoc(gameDocRef, {
-        board: { ...gameData.board, player2: updatedBoard },
-        wildLettersPlacedCount: wildLettersPlacedCount,
-        status: wildLettersPlacedCount >= 2 ? 'completed' : gameData.status
-    });
-};
-
-// --- Game Logic and UI Functions ---
-const setupGameListener = () => {
-    if (!gameId) {
-        console.error("No game ID available for listener.");
-        return;
+    gameState.board.player2 = updatedBoard;
+    gameState.wildLettersPlacedCount++;
+    if (gameState.wildLettersPlacedCount >= 2) {
+        gameState.status = 'completed';
     }
-    gameDocRef = doc(db, `artifacts/${appId}/public/data/games/${gameId}`);
-
-    onSnapshot(gameDocRef, async (docSnap) => {
-        if (!docSnap.exists()) {
-            showModal("Game not found or has ended.");
-            location.reload();
-            return;
-        }
-
-        const data = docSnap.data();
-
-        if (data.status === 'completed') {
-            statusMessageEl.textContent = "Game over! Ready for scoring.";
-            renderGrids(data.board, true); // Render both grids
-            getAndDisplayScores(data);
-            return;
-        }
-
-        const lettersToPlace = Array.isArray(data.turnLetters) ? data.turnLetters : [null, null];
-        renderGrids(data.board, data.debugMode);
-        updateTurnStatus(data);
-        updateLetterSelectionUI(data);
-
-        const player1Letter = lettersToPlace[0];
-        const player2Letter = lettersToPlace[1];
-
-        // Update the visual display of selected letters
-        yourLettersDisplay.textContent = isPlayer1 ? (player1Letter || '') : (player2Letter || '');
-        opponentLettersDisplay.textContent = isPlayer1 ? (player2Letter || '') : (player1Letter || '');
-
-        const bothSelected = player1Letter !== null && player2Letter !== null;
-
-        // Start or update timer
-        clearTimer();
-        if (data.status === 'in-progress' && data.timerStartAt) {
-            startTimer(data.timerStartAt, data);
-        }
-
-        // AI Logic - Check if it's AI's turn to act
-        if (data.gameMode === 'AI' && data.status === 'in-progress') {
-            // AI selects letter
-            if (isPlayer1 && data.turnLetters[0] !== null && data.turnLetters[1] === null) {
-                aiSelectLetter(data);
-            }
-
-            // AI places letters
-            if (bothSelected && data.turnLetters.every(letter => letter !== null)) {
-                const humanPlacedLettersCount = data.board.player1.filter(l => l !== null).length;
-                const aiPlacedLettersCount = data.board.player2.filter(l => l !== null).length;
-                const lettersToPlaceThisTurn = data.currentTurn * 2;
-
-                if (data.currentTurn < 12) {
-                    if (humanPlacedLettersCount === lettersToPlaceThisTurn + 2 && aiPlacedLettersCount === lettersToPlaceThisTurn) {
-                        if (isPlayer1) {
-                            setTimeout(() => {
-                                aiPlaceLetters(data);
-                            }, 1000);
-                        }
-                    }
-                } else if (data.currentTurn === 12) {
-                    if (humanPlacedLettersCount === 25 && aiPlacedLettersCount === 24) {
-                        if (isPlayer1) {
-                            setTimeout(() => {
-                                aiPlaceWildLetter(data);
-                            }, 1000);
-                        }
-                    }
-                }
-            }
-        }
-
-         // Handle letter placement status and logic
-        if (data.currentTurn < 12 && bothSelected && Array.isArray(lettersToPlace) && lettersToPlace.every(letter => letter !== null)) {
-            placementStatusEl.textContent = `Letters to place: ${lettersToPlace.join(', ')}`;
-        } else if (data.currentTurn === 12 && bothSelected) {
-            placementStatusEl.textContent = `Wild Letter to place: ${lettersToPlace.join(', ')}`;
-        }
-         else {
-            placementStatusEl.textContent = '';
-        }
-    });
+    updateGame();
 };
 
 const startTimer = (startTime, data) => {
@@ -475,18 +294,17 @@ const startTimer = (startTime, data) => {
                     turnLetters[1] = randomLetter;
                  }
 
-                 const newStartTime = Date.now();
-                 await updateDoc(gameDocRef, { turnLetters: turnLetters, timerStartAt: newStartTime });
+                 gameState.turnLetters = turnLetters;
+                 updateGame();
                  showModal("Time's up! A random letter was chosen for any unselected letters.");
 
             } else {
-                const playerBoardKey = isPlayer1 ? 'player1' : 'player2';
-                const playerBoard = [...data.board[playerBoardKey]];
+                const playerBoard = [...data.board.player1];
                 const emptyIndices = playerBoard
                     .map((val, idx) => (val === null ? idx : null))
                     .filter(val => val !== null);
 
-                const lettersToPlace = isPlayer1 ? data.turnLetters : [data.turnLetters[1], data.turnLetters[0]];
+                const lettersToPlace = data.turnLetters;
 
                 // Place letters that haven't been placed yet
                 const lettersToPlaceNow = lettersToPlace.filter(letter => !selectedLetters.some(s => s.letter === letter));
@@ -500,25 +318,21 @@ const startTimer = (startTime, data) => {
                         }
                     }
 
-                    const updatedBoard = isPlayer1 ? { player1: playerBoard } : { player2: playerBoard };
-
-                    await updateDoc(gameDocRef, {
-                        board: { ...data.board, ...updatedBoard },
-                        currentTurn: data.currentTurn + 1,
-                        turnLetters: [null, null],
-                        timerStartAt: Date.now()
-                    });
+                    gameState.board.player1 = playerBoard;
+                    gameState.currentTurn++;
+                    gameState.turnLetters = [null, null];
                     selectedLetters = [];
+                    updateGame();
                     showModal("Time's up! Your letters were placed randomly.");
                 } else if (data.currentTurn === 12) {
                      if (emptyIndices.length === 1) {
                          playerBoard[emptyIndices[0]] = lettersToPlace[0];
-                         const updatedBoard = isPlayer1 ? { player1: playerBoard } : { player2: playerBoard };
-                         await updateDoc(gameDocRef, {
-                             board: { ...data.board, ...updatedBoard },
-                             wildLettersPlacedCount: data.wildLettersPlacedCount + 1,
-                             status: data.wildLettersPlacedCount + 1 >= 2 ? 'completed' : data.status
-                         });
+                         gameState.board.player1 = playerBoard;
+                         gameState.wildLettersPlacedCount++;
+                         if (gameState.wildLettersPlacedCount >= 2) {
+                            gameState.status = 'completed';
+                         }
+                         updateGame();
                          showModal("Time's up! Your wild letter was placed randomly.");
                      }
                 }
@@ -538,8 +352,8 @@ const renderGrids = (boards, debugMode) => {
     yourGridEl.innerHTML = '';
     opponentGridEl.innerHTML = '';
 
-    const yourBoard = isPlayer1 ? boards.player1 : boards.player2;
-    const opponentBoard = isPlayer1 ? boards.player2 : boards.player1;
+    const yourBoard = boards.player1;
+    const opponentBoard = boards.player2;
 
     yourBoard.forEach((letter, index) => {
         const cell = createCell(letter, index, true, debugMode);
@@ -582,12 +396,7 @@ const updateTurnStatus = (data) => {
          turnStatusEl.textContent = `Turn: ${turn + 1} of 12`;
     }
 
-    if (status === 'waiting') {
-         statusMessageEl.textContent = 'Waiting for another player...';
-         return;
-    }
-
-    const isMyTurnToSelect = (isPlayer1 && data.turnLetters[0] === null) || (!isPlayer1 && data.turnLetters[1] === null);
+    const isMyTurnToSelect = data.turnLetters[0] === null;
     const bothSelected = data.turnLetters[0] !== null && data.turnLetters[1] !== null;
 
     if (bothSelected) {
@@ -599,32 +408,28 @@ const updateTurnStatus = (data) => {
     } else if (isMyTurnToSelect) {
          statusMessageEl.textContent = 'Your turn to select a letter.';
     } else {
-         if (data.gameMode === 'AI') {
-            statusMessageEl.textContent = 'AI is choosing a letter...';
-         } else {
-            statusMessageEl.textContent = 'Waiting for opponent to select a letter.';
-         }
+        statusMessageEl.textContent = 'AI is choosing a letter...';
     }
 };
 
 const updateLetterSelectionUI = (data) => {
     letterSelectionContainer.innerHTML = '';
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
-    const playerLetter = isPlayer1 ? data.turnLetters[0] : data.turnLetters[1];
-    const opponentLetter = isPlayer1 ? data.turnLetters[1] : data.turnLetters[0];
+    const playerLetter = data.turnLetters[0];
+    const opponentLetter = data.turnLetters[1];
 
     if (playerLetter) {
          letterSelectionContainer.innerHTML = `<span class="text-xl font-semibold">Your choice: ${playerLetter}</span>`;
          if (opponentLetter) {
              letterSelectionContainer.innerHTML += `<span class="text-xl font-semibold ml-4">Opponent's choice: ${opponentLetter}</span>`;
          } else {
-            const opponentName = data.gameMode === 'AI' ? 'AI' : 'Opponent';
+            const opponentName = 'AI';
             letterSelectionContainer.innerHTML += `<span class="text-xl font-semibold ml-4">${opponentName}'s choice: ...</span>`;
          }
          return;
     }
 
-    const myTurnToSelect = (isPlayer1 && data.turnLetters[0] === null) || (!isPlayer1 && data.turnLetters[1] === null);
+    const myTurnToSelect = data.turnLetters[0] === null;
     if (data.status === 'in-progress' && myTurnToSelect) {
         alphabet.forEach(letter => {
             const button = document.createElement('button');
@@ -640,7 +445,7 @@ const updatePlacementStatus = (data) => {
     const bothSelected = Array.isArray(data.turnLetters) && data.turnLetters[0] !== null && data.turnLetters[1] !== null;
     if (bothSelected) {
          if (data.currentTurn === 12) {
-              placementStatusEl.textContent = `Wild Letter to place: ${isPlayer1 ? data.turnLetters[0] : data.turnLetters[1]}`;
+              placementStatusEl.textContent = `Wild Letter to place: ${data.turnLetters[0]}`;
          } else {
               placementStatusEl.textContent = `Letters to place: ${data.turnLetters.join(', ')}`;
          }
@@ -649,51 +454,31 @@ const updatePlacementStatus = (data) => {
     }
 };
 
-const selectLetter = async (letter) => {
-    if (!gameId || !userId) return;
+const selectLetter = (letter) => {
+    if (gameState.status !== 'in-progress') return;
 
-    try {
-        const gameDoc = await getDoc(gameDocRef);
-        const data = gameDoc.data();
-        if (data.status !== 'in-progress') return;
-
-        const turnLetters = Array.isArray(data.turnLetters) ? [...data.turnLetters] : [null, null];
-        const myTurnIndex = isPlayer1 ? 0 : 1;
-
-        if (turnLetters[myTurnIndex] !== null) {
-            showModal("You have already selected a letter for this turn.");
-            return;
-        }
-
-        turnLetters[myTurnIndex] = letter;
-
-        await updateDoc(gameDocRef, {
-            turnLetters: turnLetters,
-            timerStartAt: Date.now()
-        });
-    } catch (e) {
-        console.error("Error selecting letter:", e);
-        showModal("Error selecting letter. Please try again.");
+    if (gameState.turnLetters[0] !== null) {
+        showModal("You have already selected a letter for this turn.");
+        return;
     }
+
+    gameState.turnLetters[0] = letter;
+    updateGame();
+    setTimeout(aiSelectLetter, 500);
 };
 
-const handleCellClick = async (index) => {
-    if (!gameId || !userId) return;
-    const gameDoc = await getDoc(gameDocRef);
-    const data = gameDoc.data();
-    const playerBoardKey = isPlayer1 ? 'player1' : 'player2';
-    const playerBoard = [...data.board[playerBoardKey]];
+const handleCellClick = (index) => {
+    const playerBoard = [...gameState.board.player1];
 
     if (playerBoard[index] !== null) {
         showModal("This cell is already filled.");
         return;
     }
 
-    const lettersToPlace = isPlayer1 ? data.turnLetters : [data.turnLetters[1], data.turnLetters[0]];
-
+    const lettersToPlace = gameState.turnLetters;
     const placedLettersCount = selectedLetters.length;
 
-    if (data.currentTurn < 12) {
+    if (gameState.currentTurn < 12) {
          if (placedLettersCount >= 2) {
             showModal("You have already placed all letters for this turn.");
             return;
@@ -714,21 +499,13 @@ const handleCellClick = async (index) => {
     // Place the current letter on the board
     playerBoard[index] = letterToPlace;
     selectedLetters.push({ index, letter: letterToPlace });
-
-    // Create a single update object for Firestore
-    const updatedData = {
-        board: { ...data.board, [playerBoardKey]: playerBoard }
-    };
+    gameState.board.player1 = playerBoard;
 
     // If both letters have been placed, finalize the turn in this single update
-    if (data.currentTurn < 12) {
+    if (gameState.currentTurn < 12) {
         if (selectedLetters.length === 2) {
-            Object.assign(updatedData, {
-                currentTurn: data.currentTurn + 1,
-                turnLetters: [null, null],
-                timerStartAt: Date.now()
-            });
             selectedLetters = []; // Reset local state
+            setTimeout(aiPlaceLetters, 1000);
         }
     } else {
          if (selectedLetters.length === 1) {
@@ -737,25 +514,24 @@ const handleCellClick = async (index) => {
                  .filter(val => val !== null);
 
              if (emptyIndices.length === 0) {
-                 const wildLettersPlacedCount = data.wildLettersPlacedCount + 1;
-                 Object.assign(updatedData, {
-                     wildLettersPlacedCount: wildLettersPlacedCount,
-                     status: wildLettersPlacedCount >= 2 ? 'completed' : data.status
-                 });
+                 gameState.wildLettersPlacedCount++;
+                 if (gameState.wildLettersPlacedCount >= 2) {
+                     gameState.status = 'completed';
+                 }
                  selectedLetters = []; // Reset local state
+                 setTimeout(aiPlaceWildLetter, 1000);
              } else {
                  // The user still has empty spots, don't end the game yet.
                  selectedLetters = [];
              }
          }
     }
-
-    await updateDoc(gameDocRef, updatedData);
+    updateGame();
 };
 
 const getAndDisplayScores = (data) => {
-    const yourBoard = isPlayer1 ? data.board.player1 : data.board.player2;
-    const opponentBoard = isPlayer1 ? data.board.player2 : data.board.player1;
+    const yourBoard = data.board.player1;
+    const opponentBoard = data.board.player2;
 
     const yourWords = getWordsFromBoard(yourBoard);
     const opponentWords = getWordsFromBoard(opponentBoard);
@@ -802,18 +578,12 @@ const getAndDisplayScores = (data) => {
 };
 
 // --- Debug Mode Toggle ---
-debugModeBtn.onclick = async () => {
-    if (!gameId) return;
-    try {
-        const gameDoc = await getDoc(gameDocRef);
-        const data = gameDoc.data();
-        const newDebugMode = !data.debugMode;
-        await updateDoc(gameDocRef, { debugMode: newDebugMode });
-        showModal(`Debug mode is now ${newDebugMode ? 'ON' : 'OFF'}.`);
-    } catch (e) {
-        console.error("Error toggling debug mode:", e);
-        showModal("Error toggling debug mode. Please try again.");
-    }
+debugModeBtn.onclick = () => {
+    gameState.debugMode = !gameState.debugMode;
+    showModal(`Debug mode is now ${gameState.debugMode ? 'ON' : 'OFF'}.`);
+    updateGame();
 };
 
-window.onload = initializeFirebase;
+window.onload = () => {
+    lobbySection.classList.remove('hidden');
+};
