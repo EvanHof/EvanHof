@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Two-Player Word Game</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .grid-container {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            grid-template-rows: repeat(5, minmax(0, 1fr));
+            gap: 4px;
+        }
+        .grid-cell {
+            width: 100%;
+            padding-top: 100%; /* Creates a 1:1 aspect ratio */
+            position: relative;
+            background-color: #e5e7eb;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem; /* Adjusted font size for better fit */
+            font-weight: bold;
+            color: #374151;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background-color 0.2s ease-in-out;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .grid-cell:hover {
+            background-color: #d1d5db;
+        }
+        .grid-cell.filled {
+            background-color: #4b5563;
+            color: #f3f4f6;
+            cursor: not-allowed;
+        }
+        .grid-cell span {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none; /* Prevents clicks on the span itself */
+        }
+        .letter-button {
+            width: 48px;
+            height: 48px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            font-size: 1.25rem;
+            border-radius: 8px;
+            background-color: #6366f1;
+            color: white;
+            transition: transform 0.1s ease-in-out, background-color 0.1s ease-in-out;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .letter-button:hover {
+            transform: translateY(-2px);
+            background-color: #4f46e5;
+        }
+        .letter-button:active {
+            transform: translateY(0);
+        }
+        .letter-button.selected {
+            background-color: #ef4444;
+            transform: scale(1.1);
+        }
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 100;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            overflow: auto;
+            background-color: rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(5px);
+            -webkit-backdrop-filter: blur(5px);
+        }
+        .modal-content {
+            background-color: #fefefe;
+            margin: 15% auto;
+            padding: 20px;
+            border: 1px solid #888;
+            width: 80%;
+            max-width: 400px;
+            border-radius: 12px;
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.2);
+            position: relative;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center justify-center p-4">
+
+    <!-- Firebase SDK Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, updateDoc, onSnapshot, collection, query, addDoc, where, getDocs, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Replace the values below with your own Firebase project's configuration
+        const appId = "your-app-id-here";
+        const firebaseConfig = {
+          apiKey: "AIzaSyBcR2wublq5rzNUQL-k36OK_-3AVQR7PNE",
+          authDomain: "twenty-five-square.firebaseapp.com",
+          projectId: "twenty-five-square",
+          storageBucket: "twenty-five-square.firebasestorage.app",
+          messagingSenderId: "480160962610",
+          appId: "1:480160962610:web:b7759700c44b4dce60c42b",
+          measurementId: "G-42598KB706"
+        };
+
+// Initialize Firebase??
+//const app = initializeApp(firebaseConfig);
+//const analytics = getAnalytics(app);
+
+        const initialAuthToken = null; // We are not using a custom token, so we can set this to null
+
+        // --- Global Variables ---
+        let db;
+        let auth;
+        let userId;
+        let gameId;
+        let isPlayer1;
+        let selectedLetters = [];
+        let gameDocRef;
+        const AI_PLAYER_ID = 'AI_PLAYER';
+        let timerInterval;
+        const DICTIONARY = new Set(['APPLE', 'TABLE', 'GRAPE', 'CANDY', 'LUNCH', 'EAT', 'CAR', 'RUN', 'JUMP', 'BLUE', 'RED', 'YELLOW', 'GREEN', 'BLACK', 'WHITE', 'BROWN', 'PURPLE', 'ORANGE', 'PINK', 'GRAY']);
+
+        // --- UI Elements ---
+        const appContainer = document.getElementById('app-container');
+        const lobbySection = document.getElementById('lobby-section');
+        const gameSection = document.getElementById('game-section');
+        const yourGridEl = document.getElementById('your-grid');
+        const opponentGridEl = document.getElementById('opponent-grid');
+        const gameIdDisplay = document.getElementById('game-id-display');
+        const letterSelectionContainer = document.getElementById('letter-selection-container');
+        const statusMessageEl = document.getElementById('status-message');
+        const placementStatusEl = document.getElementById('placement-status');
+        const turnStatusEl = document.getElementById('turn-status');
+        const timerDisplayEl = document.getElementById('timer-display');
+        const modal = document.getElementById('modal');
+        const modalMessageEl = document.getElementById('modal-message');
+        const modalCloseBtn = document.getElementById('modal-close-btn');
+        const yourLettersDisplay = document.getElementById('your-letters-display');
+        const opponentLettersDisplay = document.getElementById('opponent-letters-display');
+        const debugModeBtn = document.getElementById('debug-mode-btn');
+        const finalScoreEl = document.getElementById('final-score');
+
+        // --- Modal Functions ---
+        const showModal = (message) => {
+            modalMessageEl.textContent = message;
+            modal.style.display = 'block';
+        };
+
+        modalCloseBtn.onclick = () => {
+            modal.style.display = 'none';
+        };
+
+        window.onclick = (event) => {
+            if (event.target == modal) {
+                modal.style.display = 'none';
+            }
+        };
+
+        // --- Firebase Initialization and Authentication ---
+        const initializeFirebase = async () => {
+            try {
+                // setLogLevel('debug'); // Uncomment to see Firebase logs
+                const firebaseApp = initializeApp(firebaseConfig);
+                db = getFirestore(firebaseApp);
+                auth = getAuth(firebaseApp);
+
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        console.log("Authenticated as:", userId);
+                        lobbySection.classList.remove('hidden');
+                    } else {
+                        console.log("Authentication failed. Signing in anonymously.");
+                        signInAnonymously(auth);
+                    }
+                });
+
+            } catch (error) {
+                console.error("Error initializing Firebase:", error);
+                showModal("Failed to connect to the server. Please try refreshing.");
+            }
+        };
+
+        // --- Game Lobby Functions ---
+        document.getElementById('create-game-btn').onclick = async () => {
+            try {
+                const gamesCollection = collection(db, `artifacts/${appId}/public/data/games`);
+                const newGameDoc = await addDoc(gamesCollection, {
+                    players: [userId],
+                    status: 'waiting',
+                    gameMode: 'human',
+                    board: {
+                        player1: Array(25).fill(null),
+                        player2: Array(25).fill(null),
+                    },
+                    currentTurn: 0,
+                    turnLetters: [null, null],
+                    timerStartAt: null,
+                    player1Id: userId,
+                    player2Id: null,
+                    wildLettersPlacedCount: 0,
+                    debugMode: false,
+                    createdAt: Date.now()
+                });
+                gameId = newGameDoc.id;
+                isPlayer1 = true;
+                gameIdDisplay.textContent = `Game ID: ${gameId}`;
+                showModal(`Game created! Share this ID with a friend: ${gameId}`);
+                console.log("Game created with ID:", gameId);
+                lobbySection.classList.add('hidden');
+                gameSection.classList.remove('hidden');
+                setupGameListener();
+            } catch (e) {
+                console.error("Error creating game:", e);
+                showModal("Error creating game. Please try again.");
+            }
+        };
+        
+        // New function to create a game against an AI
+        document.getElementById('create-ai-game-btn').onclick = async () => {
+            try {
+                const gamesCollection = collection(db, `artifacts/${appId}/public/data/games`);
+                const newGameDoc = await addDoc(gamesCollection, {
+                    players: [userId, AI_PLAYER_ID],
+                    status: 'in-progress',
+                    gameMode: 'AI',
+                    board: {
+                        player1: Array(25).fill(null),
+                        player2: Array(25).fill(null),
+                    },
+                    currentTurn: 0,
+                    turnLetters: [null, null],
+                    timerStartAt: null, // Set to null to start with player 1's turn
+                    player1Id: userId,
+                    player2Id: AI_PLAYER_ID,
+                    wildLettersPlacedCount: 0,
+                    debugMode: false,
+                    createdAt: Date.now()
+                });
+                gameId = newGameDoc.id;
+                isPlayer1 = true;
+                gameIdDisplay.textContent = `Game Mode: AI vs Human`;
+                showModal(`Starting a game against the AI!`);
+                console.log("AI Game created with ID:", gameId);
+                lobbySection.classList.add('hidden');
+                gameSection.classList.remove('hidden');
+                setupGameListener();
+            } catch (e) {
+                console.error("Error creating AI game:", e);
+                showModal("Error creating AI game. Please try again.");
+            }
+        };
+
+
+        document.getElementById('join-game-btn').onclick = async () => {
+            const inputId = document.getElementById('game-id-input').value.trim();
+            if (inputId) {
+                try {
+                    gameDocRef = doc(db, `artifacts/${appId}/public/data/games/${inputId}`);
+                    const gameDoc = await getDoc(gameDocRef);
+                    if (gameDoc.exists()) {
+                        const gameData = gameDoc.data();
+                        if (gameData.gameMode === 'human' && gameData.players.length === 1 && gameData.status === 'waiting') {
+                            await updateDoc(gameDocRef, {
+                                players: [...gameData.players, userId],
+                                player2Id: userId,
+                                status: 'in-progress',
+                                timerStartAt: Date.now()
+                            });
+                            gameId = inputId;
+                            isPlayer1 = false;
+                            gameIdDisplay.textContent = `Game ID: ${gameId}`;
+                            lobbySection.classList.add('hidden');
+                            gameSection.classList.remove('hidden');
+                            setupGameListener();
+                        } else {
+                            showModal("This game is full or already in progress.");
+                        }
+                    } else {
+                        showModal("Game not found. Please check the ID.");
+                    }
+                } catch (e) {
+                    console.error("Error joining game:", e);
+                    showModal("Error joining game. Please try again.");
+                }
+            } else {
+                showModal("Please enter a game ID.");
+            }
+        };
+
+        // --- AI Logic Functions ---
+        const aiSelectLetter = async (data) => {
+            const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+            const randomLetter = alphabet[Math.floor(Math.random() * alphabet.length)];
+            
+            const turnLetters = Array.isArray(data.turnLetters) ? [...data.turnLetters] : [null, null];
+            turnLetters[1] = randomLetter;
+            
+            await updateDoc(gameDocRef, {
+                turnLetters: turnLetters,
+                timerStartAt: Date.now()
+            });
+        };
+
+        const aiPlaceLetters = async (gameData) => {
+            const aiBoard = gameData.board.player2;
+            const updatedBoard = [...aiBoard];
+            const emptyIndices = updatedBoard
+                .map((val, idx) => (val === null ? idx : null))
+                .filter(val => val !== null);
+            
+            if (emptyIndices.length >= 2) {
+                const lettersToPlace = isPlayer1 ? [gameData.turnLetters[1], gameData.turnLetters[0]] : gameData.turnLetters;
+                updatedBoard[emptyIndices[0]] = lettersToPlace[0];
+                updatedBoard[emptyIndices[1]] = lettersToPlace[1];
+                
+                await updateDoc(gameDocRef, {
+                    board: { ...gameData.board, player2: updatedBoard },
+                    currentTurn: gameData.currentTurn + 1,
+                    turnLetters: [null, null],
+                    timerStartAt: Date.now()
+                });
+            } else {
+                 console.error("Not enough empty spaces for AI to place letters.");
+            }
+        };
+        
+        const aiPlaceWildLetter = async (gameData) => {
+            const aiBoard = gameData.board.player2;
+            const updatedBoard = [...aiBoard];
+            const emptyIndices = updatedBoard
+                .map((val, idx) => (val === null ? idx : null))
+                .filter(val => val !== null);
+            
+            if (emptyIndices.length === 1) {
+                const randomLetter = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[Math.floor(Math.random() * 26)];
+                updatedBoard[emptyIndices[0]] = randomLetter;
+                
+                const wildLettersPlacedCount = gameData.wildLettersPlacedCount + 1;
+                await updateDoc(gameDocRef, {
+                    board: { ...gameData.board, player2: updatedBoard },
+                    wildLettersPlacedCount: wildLettersPlacedCount,
+                    status: wildLettersPlacedCount >= 2 ? 'completed' : gameData.status
+                });
+            } else {
+                 console.error("AI: Not a single empty space for wild letter.");
+            }
+        };
+
+        // --- Game Logic and UI Functions ---
+        const setupGameListener = () => {
+            if (!gameId) {
+                console.error("No game ID available for listener.");
+                return;
+            }
+            gameDocRef = doc(db, `artifacts/${appId}/public/data/games/${gameId}`);
+
+            onSnapshot(gameDocRef, async (docSnap) => {
+                if (!docSnap.exists()) {
+                    showModal("Game not found or has ended.");
+                    location.reload();
+                    return;
+                }
+                
+                const data = docSnap.data();
+
+                if (data.status === 'completed') {
+                    statusMessageEl.textContent = "Game over! Ready for scoring.";
+                    renderGrids(data.board, true); // Render both grids
+                    getAndDisplayScores(data);
+                    return;
+                }
+
+                const lettersToPlace = Array.isArray(data.turnLetters) ? data.turnLetters : [null, null];
+                renderGrids(data.board, data.debugMode);
+                updateTurnStatus(data);
+                updateLetterSelectionUI(data);
+                
+                const player1Letter = lettersToPlace[0];
+                const player2Letter = lettersToPlace[1];
+                
+                // Update the visual display of selected letters
+                yourLettersDisplay.textContent = isPlayer1 ? (player1Letter || '') : (player2Letter || '');
+                opponentLettersDisplay.textContent = isPlayer1 ? (player2Letter || '') : (player1Letter || '');
+
+                const bothSelected = player1Letter !== null && player2Letter !== null;
+
+                // Start or update timer
+                clearTimer();
+                if (data.status === 'in-progress' && data.timerStartAt) {
+                    startTimer(data.timerStartAt, data);
+                }
+                
+                // AI Logic - Check if it's AI's turn to act
+                if (data.gameMode === 'AI' && data.status === 'in-progress') {
+                    // AI selects letter
+                    if (isPlayer1 && data.turnLetters[0] !== null && data.turnLetters[1] === null) {
+                        aiSelectLetter(data);
+                    } 
+                    
+                    // AI places letters
+                    if (bothSelected && data.turnLetters.every(letter => letter !== null)) {
+                        const humanPlacedLettersCount = data.board.player1.filter(l => l !== null).length;
+                        const aiPlacedLettersCount = data.board.player2.filter(l => l !== null).length;
+                        const lettersToPlaceThisTurn = data.currentTurn * 2;
+                        
+                        if (data.currentTurn < 12) {
+                            if (humanPlacedLettersCount === lettersToPlaceThisTurn + 2 && aiPlacedLettersCount === lettersToPlaceThisTurn) {
+                                if (isPlayer1) {
+                                    setTimeout(() => {
+                                        aiPlaceLetters(data);
+                                    }, 1000);
+                                }
+                            }
+                        } else if (data.currentTurn === 12) {
+                            if (humanPlacedLettersCount === 25 && aiPlacedLettersCount === 24) {
+                                if (isPlayer1) {
+                                    setTimeout(() => {
+                                        aiPlaceWildLetter(data);
+                                    }, 1000);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                 // Handle letter placement status and logic
+                if (data.currentTurn < 12 && bothSelected && Array.isArray(lettersToPlace) && lettersToPlace.every(letter => letter !== null)) {
+                    placementStatusEl.textContent = `Letters to place: ${lettersToPlace.join(', ')}`;
+                } else if (data.currentTurn === 12 && bothSelected) {
+                    placementStatusEl.textContent = `Wild Letter to place: ${lettersToPlace.join(', ')}`;
+                }
+                 else {
+                    placementStatusEl.textContent = '';
+                }
+            });
+        };
+
+        const startTimer = (startTime, data) => {
+            timerInterval = setInterval(async () => {
+                const elapsedTime = Date.now() - startTime;
+                const remainingSeconds = 60 - Math.floor(elapsedTime / 1000);
+                
+                if (remainingSeconds >= 0) {
+                    timerDisplayEl.textContent = `Time left: ${remainingSeconds}s`;
+                } else {
+                    clearTimer();
+                    timerDisplayEl.textContent = 'Time\'s up!';
+                    
+                    const lettersToPlace = Array.isArray(data.turnLetters) ? data.turnLetters : [null, null];
+                    const bothSelected = lettersToPlace[0] !== null && lettersToPlace[1] !== null;
+                    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+                    
+                    if (!bothSelected) {
+                         const turnLetters = [...lettersToPlace];
+                         if (turnLetters[0] === null) {
+                            const randomLetter = alphabet[Math.floor(Math.random() * alphabet.length)];
+                            turnLetters[0] = randomLetter;
+                         }
+                         if (turnLetters[1] === null) {
+                            const randomLetter = alphabet[Math.floor(Math.random() * alphabet.length)];
+                            turnLetters[1] = randomLetter;
+                         }
+                         
+                         const newStartTime = Date.now();
+                         await updateDoc(gameDocRef, { turnLetters: turnLetters, timerStartAt: newStartTime });
+                         showModal("Time's up! A random letter was chosen for any unselected letters.");
+
+                    } else {
+                        const playerBoardKey = isPlayer1 ? 'player1' : 'player2';
+                        const playerBoard = [...data.board[playerBoardKey]];
+                        const emptyIndices = playerBoard
+                            .map((val, idx) => (val === null ? idx : null))
+                            .filter(val => val !== null);
+                        
+                        const lettersToPlace = isPlayer1 ? data.turnLetters : [data.turnLetters[1], data.turnLetters[0]];
+                        
+                        // Place letters that haven't been placed yet
+                        const lettersToPlaceNow = lettersToPlace.filter(letter => !selectedLetters.some(s => s.letter === letter));
+                        
+                        if (data.currentTurn < 12) {
+                            for (const letter of lettersToPlaceNow) {
+                                if (emptyIndices.length > 0) {
+                                    const randomIndex = Math.floor(Math.random() * emptyIndices.length);
+                                    const cellIndex = emptyIndices.splice(randomIndex, 1)[0];
+                                    playerBoard[cellIndex] = letter;
+                                }
+                            }
+                        
+                            const updatedBoard = isPlayer1 ? { player1: playerBoard } : { player2: playerBoard };
+
+                            await updateDoc(gameDocRef, {
+                                board: { ...data.board, ...updatedBoard },
+                                currentTurn: data.currentTurn + 1,
+                                turnLetters: [null, null],
+                                timerStartAt: Date.now()
+                            });
+                            selectedLetters = [];
+                            showModal("Time's up! Your letters were placed randomly.");
+                        } else if (data.currentTurn === 12) {
+                             if (emptyIndices.length === 1) {
+                                 playerBoard[emptyIndices[0]] = lettersToPlace[0];
+                                 const updatedBoard = isPlayer1 ? { player1: playerBoard } : { player2: playerBoard };
+                                 await updateDoc(gameDocRef, {
+                                     board: { ...data.board, ...updatedBoard },
+                                     wildLettersPlacedCount: data.wildLettersPlacedCount + 1,
+                                     status: data.wildLettersPlacedCount + 1 >= 2 ? 'completed' : data.status
+                                 });
+                                 showModal("Time's up! Your wild letter was placed randomly.");
+                             }
+                        }
+                    }
+                }
+            }, 1000);
+        };
+
+        const clearTimer = () => {
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+        };
+
+        const renderGrids = (boards, debugMode) => {
+            yourGridEl.innerHTML = '';
+            opponentGridEl.innerHTML = '';
+
+            const yourBoard = isPlayer1 ? boards.player1 : boards.player2;
+            const opponentBoard = isPlayer1 ? boards.player2 : boards.player1;
+
+            yourBoard.forEach((letter, index) => {
+                const cell = createCell(letter, index, true, debugMode);
+                yourGridEl.appendChild(cell);
+            });
+
+            opponentBoard.forEach((letter, index) => {
+                const cell = createCell(letter, index, false, debugMode);
+                opponentGridEl.appendChild(cell);
+            });
+        };
+
+        const createCell = (letter, index, isYourBoard, debugMode) => {
+            const cell = document.createElement('div');
+            cell.className = `grid-cell rounded-lg shadow-md transition-colors ${letter ? 'filled' : ''}`;
+            
+            // Show letters on both grids in debug mode
+            if (isYourBoard || debugMode) {
+                cell.innerHTML = `<span>${letter || ''}</span>`;
+            } else {
+                cell.innerHTML = `<span>${letter ? '?' : ''}</span>`;
+            }
+
+            if (isYourBoard && !letter) {
+                cell.onclick = () => handleCellClick(index);
+            }
+            return cell;
+        };
+
+        const updateTurnStatus = (data) => {
+            const turn = data.currentTurn;
+            const status = data.status;
+            
+            if (status === 'completed') {
+                turnStatusEl.textContent = 'Game Over!';
+                return;
+            } else if (turn === 12) {
+                turnStatusEl.textContent = 'Final Turn! Place your Wild Letter';
+            } else {
+                 turnStatusEl.textContent = `Turn: ${turn + 1} of 12`;
+            }
+
+            if (status === 'waiting') {
+                 statusMessageEl.textContent = 'Waiting for another player...';
+                 return;
+            }
+            
+            const isMyTurnToSelect = (isPlayer1 && data.turnLetters[0] === null) || (!isPlayer1 && data.turnLetters[1] === null);
+            const bothSelected = data.turnLetters[0] !== null && data.turnLetters[1] !== null;
+
+            if (bothSelected) {
+                 if (turn === 12) {
+                     statusMessageEl.textContent = 'Both players have selected wild letters. Now place them!';
+                 } else {
+                     statusMessageEl.textContent = 'Both players have selected letters. Now place them!';
+                 }
+            } else if (isMyTurnToSelect) {
+                 statusMessageEl.textContent = 'Your turn to select a letter.';
+            } else {
+                 if (data.gameMode === 'AI') {
+                    statusMessageEl.textContent = 'AI is choosing a letter...';
+                 } else {
+                    statusMessageEl.textContent = 'Waiting for opponent to select a letter.';
+                 }
+            }
+        };
+
+        const updateLetterSelectionUI = (data) => {
+            letterSelectionContainer.innerHTML = '';
+            const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+            const playerLetter = isPlayer1 ? data.turnLetters[0] : data.turnLetters[1];
+            const opponentLetter = isPlayer1 ? data.turnLetters[1] : data.turnLetters[0];
+
+            if (playerLetter) {
+                 letterSelectionContainer.innerHTML = `<span class="text-xl font-semibold">Your choice: ${playerLetter}</span>`;
+                 if (opponentLetter) {
+                     letterSelectionContainer.innerHTML += `<span class="text-xl font-semibold ml-4">Opponent's choice: ${opponentLetter}</span>`;
+                 } else {
+                    const opponentName = data.gameMode === 'AI' ? 'AI' : 'Opponent';
+                    letterSelectionContainer.innerHTML += `<span class="text-xl font-semibold ml-4">${opponentName}'s choice: ...</span>`;
+                 }
+                 return;
+            }
+
+            const myTurnToSelect = (isPlayer1 && data.turnLetters[0] === null) || (!isPlayer1 && data.turnLetters[1] === null);
+            if (data.status === 'in-progress' && myTurnToSelect) {
+                alphabet.forEach(letter => {
+                    const button = document.createElement('button');
+                    button.textContent = letter;
+                    button.className = 'letter-button';
+                    button.onclick = () => selectLetter(letter);
+                    letterSelectionContainer.appendChild(button);
+                });
+            }
+        };
+
+        const updatePlacementStatus = (data) => {
+            const bothSelected = Array.isArray(data.turnLetters) && data.turnLetters[0] !== null && data.turnLetters[1] !== null;
+            if (bothSelected) {
+                 if (data.currentTurn === 12) {
+                      placementStatusEl.textContent = `Wild Letter to place: ${isPlayer1 ? data.turnLetters[0] : data.turnLetters[1]}`;
+                 } else {
+                      placementStatusEl.textContent = `Letters to place: ${data.turnLetters.join(', ')}`;
+                 }
+            } else {
+                placementStatusEl.textContent = '';
+            }
+        };
+
+        const selectLetter = async (letter) => {
+            if (!gameId || !userId) return;
+
+            try {
+                const gameDoc = await getDoc(gameDocRef);
+                const data = gameDoc.data();
+                if (data.status !== 'in-progress') return;
+
+                const turnLetters = Array.isArray(data.turnLetters) ? [...data.turnLetters] : [null, null];
+                const myTurnIndex = isPlayer1 ? 0 : 1;
+                
+                if (turnLetters[myTurnIndex] !== null) {
+                    showModal("You have already selected a letter for this turn.");
+                    return;
+                }
+                
+                turnLetters[myTurnIndex] = letter;
+
+                await updateDoc(gameDocRef, {
+                    turnLetters: turnLetters,
+                    timerStartAt: Date.now()
+                });
+            } catch (e) {
+                console.error("Error selecting letter:", e);
+                showModal("Error selecting letter. Please try again.");
+            }
+        };
+
+        const handleCellClick = async (index) => {
+            if (!gameId || !userId) return;
+            const gameDoc = await getDoc(gameDocRef);
+            const data = gameDoc.data();
+            const playerBoardKey = isPlayer1 ? 'player1' : 'player2';
+            const playerBoard = [...data.board[playerBoardKey]];
+
+            if (playerBoard[index] !== null) {
+                showModal("This cell is already filled.");
+                return;
+            }
+            
+            const lettersToPlace = isPlayer1 ? data.turnLetters : [data.turnLetters[1], data.turnLetters[0]];
+            
+            const placedLettersCount = selectedLetters.length;
+            
+            if (data.currentTurn < 12) {
+                 if (placedLettersCount >= 2) {
+                    showModal("You have already placed all letters for this turn.");
+                    return;
+                 }
+            } else {
+                 if (placedLettersCount >= 1) {
+                     showModal("You have already placed your wild letter.");
+                     return;
+                 }
+            }
+
+            const letterToPlace = lettersToPlace[placedLettersCount];
+            if (!letterToPlace) {
+                showModal("No letters to place yet.");
+                return;
+            }
+
+            // Place the current letter on the board
+            playerBoard[index] = letterToPlace;
+            selectedLetters.push({ index, letter: letterToPlace });
+
+            // Create a single update object for Firestore
+            const updatedData = {
+                board: { ...data.board, [playerBoardKey]: playerBoard }
+            };
+
+            // If both letters have been placed, finalize the turn in this single update
+            if (data.currentTurn < 12) {
+                if (selectedLetters.length === 2) {
+                    Object.assign(updatedData, {
+                        currentTurn: data.currentTurn + 1,
+                        turnLetters: [null, null],
+                        timerStartAt: Date.now()
+                    });
+                    selectedLetters = []; // Reset local state
+                }
+            } else {
+                 if (selectedLetters.length === 1) {
+                     const emptyIndices = playerBoard
+                         .map((val, idx) => (val === null ? idx : null))
+                         .filter(val => val !== null);
+                     
+                     if (emptyIndices.length === 0) {
+                         const wildLettersPlacedCount = data.wildLettersPlacedCount + 1;
+                         Object.assign(updatedData, {
+                             wildLettersPlacedCount: wildLettersPlacedCount,
+                             status: wildLettersPlacedCount >= 2 ? 'completed' : data.status
+                         });
+                         selectedLetters = []; // Reset local state
+                     } else {
+                         // The user still has empty spots, don't end the game yet.
+                         selectedLetters = [];
+                     }
+                 }
+            }
+            
+            await updateDoc(gameDocRef, updatedData);
+        };
+        
+        // --- Scoring Functions ---
+        const getWordsFromBoard = (board) => {
+            const foundWords = [];
+
+            // Rows
+            for (let i = 0; i < 5; i++) {
+                const row = board.slice(i * 5, (i * 5) + 5);
+                foundWords.push({ type: `Row ${i + 1}`, word: checkWordsInSequence(row) });
+            }
+
+            // Columns
+            for (let i = 0; i < 5; i++) {
+                const column = [];
+                for (let j = 0; j < 5; j++) {
+                    column.push(board[j * 5 + i]);
+                }
+                foundWords.push({ type: `Column ${i + 1}`, word: checkWordsInSequence(column) });
+            }
+
+            // Diagonals (Top-Left to Bottom-Right)
+            const diag1 = [board[0], board[6], board[12], board[18], board[24]];
+            foundWords.push({ type: `Diagonal 1`, word: checkWordsInSequence(diag1) });
+
+            // Diagonals (Bottom-Left to Top-Right)
+            const diag2 = [board[20], board[16], board[12], board[8], board[4]];
+            foundWords.push({ type: `Diagonal 2`, word: checkWordsInSequence(diag2) });
+
+            return foundWords;
+        };
+        
+        const checkWordsInSequence = (sequence) => {
+            const str = sequence.join('');
+
+            // Check for 5-letter word
+            if (DICTIONARY.has(str)) return str;
+
+            // Check for 4-letter words
+            for (let i = 0; i <= 1; i++) {
+                const sub = str.substring(i, i + 4);
+                if (DICTIONARY.has(sub)) return sub;
+            }
+
+            // Check for 3-letter words
+            for (let i = 0; i <= 2; i++) {
+                const sub = str.substring(i, i + 3);
+                if (DICTIONARY.has(sub)) return sub;
+            }
+
+            return null;
+        };
+
+        const getAndDisplayScores = (data) => {
+            const yourBoard = isPlayer1 ? data.board.player1 : data.board.player2;
+            const opponentBoard = isPlayer1 ? data.board.player2 : data.board.player1;
+
+            const yourWords = getWordsFromBoard(yourBoard);
+            const opponentWords = getWordsFromBoard(opponentBoard);
+
+            let yourScore = 0;
+            let opponentScore = 0;
+
+            const displayScore = (words, containerId) => {
+                const container = document.getElementById(containerId);
+                container.innerHTML = '';
+                words.forEach(item => {
+                    const length = item.word ? item.word.length : 0;
+                    const points = length > 0 ? length * length : 0; // Simple scoring
+                    container.innerHTML += `<p>${item.type}: ${item.word || 'No Word'} (Length: ${length}, Score: ${points})</p>`;
+                });
+                return words.reduce((sum, item) => sum + (item.word ? item.word.length * item.word.length : 0), 0);
+            };
+
+            yourScore = displayScore(yourWords, 'your-score-details');
+            opponentScore = displayScore(opponentWords, 'opponent-score-details');
+
+            finalScoreEl.innerHTML = `
+                <h2 class="text-3xl font-bold mb-4">Final Scores</h2>
+                <div class="flex justify-around text-center w-full">
+                    <div class="flex-1">
+                        <h3 class="text-xl font-semibold">Your Score</h3>
+                        <p class="text-4xl font-bold text-indigo-600">${yourScore}</p>
+                        <div id="your-score-details" class="text-sm mt-2"></div>
+                    </div>
+                    <div class="flex-1">
+                        <h3 class="text-xl font-semibold">Opponent Score</h3>
+                        <p class="text-4xl font-bold text-indigo-600">${opponentScore}</p>
+                        <div id="opponent-score-details" class="text-sm mt-2"></div>
+                    </div>
+                </div>
+            `;
+        };
+
+        // --- Debug Mode Toggle ---
+        debugModeBtn.onclick = async () => {
+            if (!gameId) return;
+            try {
+                const gameDoc = await getDoc(gameDocRef);
+                const data = gameDoc.data();
+                const newDebugMode = !data.debugMode;
+                await updateDoc(gameDocRef, { debugMode: newDebugMode });
+                showModal(`Debug mode is now ${newDebugMode ? 'ON' : 'OFF'}.`);
+            } catch (e) {
+                console.error("Error toggling debug mode:", e);
+                showModal("Error toggling debug mode. Please try again.");
+            }
+        };
+
+        window.onload = initializeFirebase;
+    </script>
+
+    <!-- Modal for Messages -->
+    <div id="modal" class="modal">
+        <div class="modal-content">
+            <p id="modal-message" class="text-center font-bold text-lg mb-4"></p>
+            <div class="flex justify-center">
+                <button id="modal-close-btn" class="bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-2 px-6 rounded-full shadow-lg transition-colors">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main App Container -->
+    <div id="app-container" class="flex flex-col items-center justify-center space-y-8 w-full max-w-5xl mx-auto">
+
+        <h1 class="text-4xl font-bold text-gray-800">Word Grid Game</h1>
+        <p id="game-id-display" class="text-sm text-gray-500 mt-4"></p>
+
+        <!-- Lobby Section -->
+        <div id="lobby-section" class="bg-white p-8 rounded-2xl shadow-xl w-full max-w-lg text-center space-y-6 hidden">
+            <h2 class="text-2xl font-semibold text-gray-700">Start a Game</h2>
+            <button id="create-game-btn" class="bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-3 px-8 rounded-full w-full shadow-lg transition-transform transform hover:scale-105">Play Against a Friend</button>
+            <button id="create-ai-game-btn" class="bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-8 rounded-full w-full shadow-lg transition-transform transform hover:scale-105">Play Against AI</button>
+            <div class="flex items-center space-x-2">
+                <div class="flex-grow h-px bg-gray-300"></div>
+                <span class="text-gray-500 text-sm">or</span>
+                <div class="flex-grow h-px bg-gray-300"></div>
+            </div>
+            <div class="space-y-4">
+                <input type="text" id="game-id-input" placeholder="Enter Game ID to Join" class="w-full p-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:border-indigo-500 transition-colors">
+                <button id="join-game-btn" class="bg-gray-700 hover:bg-gray-800 text-white font-bold py-3 px-8 rounded-full w-full shadow-lg transition-transform transform hover:scale-105">Join a Friend's Game</button>
+            </div>
+        </div>
+
+        <!-- Game Section -->
+        <div id="game-section" class="w-full flex flex-col items-center space-y-8 hidden">
+
+            <div class="flex flex-col md:flex-row justify-around w-full space-y-8 md:space-y-0 md:space-x-8">
+                <!-- Your Grid -->
+                <div class="flex flex-col items-center flex-grow mx-2">
+                    <h2 class="text-xl font-semibold text-gray-700 mb-2">Your Grid</h2>
+                    <p id="your-letters-display" class="text-lg font-bold text-gray-600 h-6"></p>
+                    <div id="your-grid" class="grid-container w-full max-w-sm sm:max-w-none"></div>
+                </div>
+
+                <!-- Opponent's Grid -->
+                <div class="flex flex-col items-center flex-grow mx-2">
+                    <h2 class="text-xl font-semibold text-gray-700 mb-2">Opponent's Grid</h2>
+                    <p id="opponent-letters-display" class="text-lg font-bold text-gray-600 h-6"></p>
+                    <div id="opponent-grid" class="grid-container w-full max-w-sm sm:max-w-none"></div>
+                </div>
+            </div>
+            
+            <div class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-lg text-center space-y-4">
+                <button id="debug-mode-btn" class="bg-gray-400 hover:bg-gray-500 text-white font-bold py-2 px-6 rounded-full shadow-lg transition-colors">Toggle Debug Mode</button>
+            </div>
+
+            <!-- Game Status and Controls -->
+            <div class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-lg text-center space-y-4">
+                <p id="turn-status" class="text-lg font-semibold text-gray-800">Turn: 1 of 12</p>
+                <p id="timer-display" class="text-lg font-semibold text-red-500"></p>
+                <p id="status-message" class="text-gray-600 text-md italic">Waiting for another player...</p>
+                <div class="flex flex-wrap justify-center gap-2" id="letter-selection-container">
+                    <!-- Letter buttons will be dynamically added here -->
+                </div>
+                <p id="placement-status" class="text-lg font-semibold text-gray-800"></p>
+            </div>
+            
+            <div id="final-score" class="w-full hidden">
+            <!-- Final score details will be added here -->
+            </div>
+
+        </div>
+
+    </div>
+
+</body>
+</html>
+
